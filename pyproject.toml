@@ -1,0 +1,5 @@
+[project]
+name = "foxconn-or-interview"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = ["ortools==9.15.6755"]
