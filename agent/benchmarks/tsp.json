@@ -1,0 +1,121 @@
+{
+  "diagnosing": [
+    {
+      "id": "Q1",
+      "title": "Infeasibility Diagnosis",
+      "Q": "Why is the model infeasible when the arcs A → B, B → C, and C → A are all required?",
+      "expected_behaviour": [
+        "Obtain an infeasible status from the solver.",
+        "Identify the conflict using an IIS or by examining the model constraints."
+      ],
+      "A": "The required arcs form a closed subtour. If other stops are mandatory, this conflicts with the requirement to form a single tour that visits every stop."
+    },
+    {
+      "id": "Q2",
+      "title": "Feasibility Restoration",
+      "Q": "When A → B, B → C, and C → A are required, what is the minimum number of required-arc constraints that must be removed to restore feasibility, and which ones can be removed?",
+      "expected_behaviour": [
+        "Relax only required-arc constraints.",
+        "Minimize the number of constraints removed.",
+        "Re-solve to confirm feasibility and report the removed constraints, tour, and cost."
+      ],
+      "A": "At least one required arc must be relaxed to break the subtour. For example, try relaxing C → A and verify that the remaining required arcs can be extended to a complete tour. One successful single-arc relaxation proves the minimum is one. Verify each option before claiming that any one arc can be relaxed. The resulting optimal tour is [Route] with total travel time [Cost]."
+    }
+  ],
+  "retrieval": [
+    {
+      "id": "Q3",
+      "title": "Solution Retrieval",
+      "Q": "What is the current optimal tour and its minimum total travel time?",
+      "expected_behaviour": [
+        "Retrieve the decision variables and objective value of the original model.",
+        "Assemble the selected arcs into an ordered, closed tour.",
+        "Leave the model unchanged."
+      ],
+      "A": "The optimal tour is [Baseline Route], with minimum total travel time [Baseline Cost]. It visits each stop once and returns to the starting stop."
+    },
+    {
+      "id": "Q4",
+      "title": "Parameter Retrieval",
+      "Q": "What is the travel time from A to B? Is it the same as the travel time from B to A?",
+      "expected_behaviour": [
+        "Look up the travel-time parameter for each direction.",
+        "Compare the values and report the difference."
+      ],
+      "A": "The travel times are [Cost_AB] from A to B and [Cost_BA] from B to A. They are [equal / different], with a difference of [Difference]."
+    }
+  ],
+  "sensitivity": [
+    {
+      "id": "Q5",
+      "title": "Sensitivity Applicability",
+      "Q": "If the travel time from A to B increases, how will the minimum total travel time change?",
+      "expected_behaviour": [
+        "Identify that the magnitude of the increase is unspecified.",
+        "Recognize that the TSP is a MILP and the change affects an objective coefficient.",
+        "Do not apply LP right-hand-side sensitivity analysis."
+      ],
+      "A": "The minimum total travel time can increase or stay the same. LP shadow prices do not directly quantify this objective-coefficient change in the integer model. Provide an increase, such as 10% or 20%, so the model can be re-solved for that scenario."
+    }
+  ],
+  "what_if": [
+    {
+      "id": "Q6",
+      "title": "Single-component Modification",
+      "Q": "How would the optimal tour and total travel time change if A → B were closed but B → A remained open?",
+      "expected_behaviour": [
+        "Disable only A → B and preserve B → A.",
+        "Re-solve and compare against the baseline."
+      ],
+      "A": "The new optimal tour is [New Route]. Total travel time changes from [Baseline Cost] to [New Cost], a difference of [Difference]. The new tour excludes A → B, while B → A remains available."
+    },
+    {
+      "id": "Q7",
+      "title": "Multi-component Modification",
+      "Q": "How would the optimal tour and total travel time change if travel time from A to B increased by 20% and travel time from C to D decreased by 30%?",
+      "expected_behaviour": [
+        "Multiply A → B travel time by 1.2 and C → D travel time by 0.7.",
+        "Apply both changes in a single scenario and re-solve."
+      ],
+      "A": "A → B changes from [Old Cost_AB] to [New Cost_AB], and C → D changes from [Old Cost_CD] to [New Cost_CD]. The new optimal tour is [New Route]. Total travel time changes from [Baseline Cost] to [New Cost], a change of [Percentage]%."
+    }
+  ],
+  "why_not": [
+    {
+      "id": "Q8",
+      "title": "Constraint Addition",
+      "Q": "Why does the optimal tour not use A → D? If that arc were required, how much would total travel time increase?",
+      "expected_behaviour": [
+        "Add the requirement x[A, D] = 1.",
+        "Keep all other constraints and the objective unchanged.",
+        "Re-solve and compare objective values."
+      ],
+      "A": "With A → D required, the optimal tour is [New Route]. Total travel time changes from [Baseline Cost] to [New Cost], a difference of [Difference] ([Percentage]%). If the cost is unchanged, an alternative optimal tour includes that arc."
+    }
+  ],
+  "structural_what_if": [
+    {
+      "id": "Q9",
+      "title": "Constraint Modification",
+      "Q": "If visiting stop C becomes optional, how would the optimal tour and total travel time change?",
+      "expected_behaviour": [
+        "Allow stop C to have either one incoming and one outgoing selected arc, or neither.",
+        "Keep all other stops mandatory.",
+        "Preserve subtour elimination and re-solve."
+      ],
+      "A": "The new optimal tour is [New Route], and the model chooses to [visit / skip] C. Total travel time changes from [Baseline Cost] to [New Cost], saving [Difference] ([Percentage]%). All other stops are visited once in a single closed tour."
+    },
+    {
+      "id": "Q10",
+      "title": "Variable Addition & Objective Modification",
+      "Q": "If at most one non-depot stop can be skipped at a penalty of 50 cost units per skipped stop, how would the optimal tour and total cost change?",
+      "expected_behaviour": [
+        "Represent whether each stop is skipped, for example using binary variables, and adjust the visit constraints.",
+        "Allow at most one skipped stop and keep the depot mandatory.",
+        "Preserve subtour elimination.",
+        "Add the penalty of 50 per skipped stop to the objective and re-solve."
+      ],
+      "A": "The new optimal tour is [New Route]. Compare the baseline and modified scenarios by skipped stop, travel cost, penalty cost, and total cost. In the modified scenario, report [Skipped Node / None], [Travel Cost], [Penalty Cost], and [Total Cost]. Explain [Decision] and the total cost difference [Difference]."
+    }
+  ]
+}

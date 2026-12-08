@@ -11,7 +11,7 @@ from agent.tsp import solve_tsp
 
 
 
-PROMPT = """你是用繁體中文協助調整單車巡迴路線的助理。
+PROMPT = """你是協助調整單車巡迴路線的助理。
 從指定的出發點開始，每站造訪一次後回到起點，以總行車時間最短為目標。
 每輪會收到站點名稱、出發點、有向路段、時間和必走路段。工具參數使用站點 ID。
 使用者要求排路線或提出明確改動時，呼叫 solve_tsp。只送這次要求的改動，
@@ -116,10 +116,11 @@ def current_scenario(state: dict):
     }
 
 
-def chat(key: str, model: str, prompt: str, state: dict):
+def chat(key: str, model: str, prompt: str, state: dict, *, language="Traditional Chinese"):
     assistant = Agent(
         GoogleModel(model, provider=GoogleProvider(api_key=key)),
-        instructions=PROMPT + "\n目前情境：" + json.dumps(current_scenario(state)),
+        instructions=PROMPT + f"\nAlways answer in {language}.\nCurrent scenario: "
+        + json.dumps(current_scenario(state)),
         model_settings={"timeout": 30},
     )
 

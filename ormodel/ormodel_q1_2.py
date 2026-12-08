@@ -73,22 +73,22 @@ class ORToolModelService:
             used_capacity = self.solver.Sum(
                 self.a[i, k] * self.x[i, k] for i in self.i_by_k[k]
             )
-            self.solver.Add(used_capacity <= self.t[k], f"capacity_{k}")
+            self.solver.Add(used_capacity <= self.t[k], f"C1_{k}")
 
         # Constraint 2: production plus shortage equals demand
         for i in self.I:
             allocated = self.solver.Sum(self.x[i, k] for k in self.k_by_i[i])
-            self.solver.Add(allocated + self.s[i] == self.q[i], f"demand_{i}")
+            self.solver.Add(allocated + self.s[i] == self.q[i], f"C2_{i}")
 
         # Constraint 3: a setup is active if and only if production is positive
         for i, k in self.F:
-            self.solver.Add(self.y[i, k] <= self.x[i, k], f"link_lower_{i}_{k}")
-            self.solver.Add(self.x[i, k] <= self.M * self.y[i, k], f"link_upper_{i}_{k}")
+            self.solver.Add(self.y[i, k] <= self.x[i, k], f"C3_1_{i}_{k}")
+            self.solver.Add(self.x[i, k] <= self.M * self.y[i, k], f"C3_2_{i}_{k}")
 
         # Constraint 4: limit the number of distinct products on each line
         for k in self.K:
             active_pairs = self.solver.Sum(self.y[i, k] for i in self.i_by_k[k])
-            self.solver.Add(active_pairs <= self.L[k], f"activation_limit_{k}")
+            self.solver.Add(active_pairs <= self.L[k], f"C4_{k}")
 
         # ==================== Q1-2 ==================== 
         # Constraint 6: a line setup requires the product to be selected.

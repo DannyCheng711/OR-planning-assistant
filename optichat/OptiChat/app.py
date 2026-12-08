@@ -98,33 +98,42 @@ def process():
         st.error("Please upload your model first.")
         return
 
-    models_dict, code = initial_loading(uploaded_file)
+    models_dict, code = initial_loading(uploaded_file) # get model, iis information
 
     with st.chat_message("user"):
         st.markdown("I have uploaded a Pyomo model.")
     st.session_state.messages.append({"role": "user", "content": "I have uploaded a Pyomo model."})
+
     # interpret the model components
-    models_dict, cnt, completion = st.session_state.Interpreter.generate_interpretation_exp(st.session_state,
-                                                                                            models_dict, code)
+    models_dict, cnt, completion = st.session_state.Interpreter.generate_interpretation_exp(
+        st.session_state, models_dict, code)
     st.session_state['models_dict'] = models_dict
     st.session_state['code'] = code
+
     # update model representation with component descriptions
     update_model_representation(st.session_state.models_dict)
     # illustrate the model
-    illustration_stream = st.session_state.Interpreter.generate_illustration_exp(st.session_state,
-                                                                                 models_dict["model_representation"])
+    illustration_stream = st.session_state.Interpreter.generate_illustration_exp(
+        st.session_state, models_dict["model_representation"])
+    
     with st.chat_message("assistant"):
         illustration = st.write_stream(illustration_stream)
+
     # update model representation with model description
     st.session_state.models_dict['model_1']['model description'] = illustration
     update_model_representation(st.session_state.models_dict)
+
     # if the model is infeasible, generate inference
-    if st.session_state.models_dict['model_1']['model status'] in [TerminationCondition.infeasible,
-                                                                   TerminationCondition.infeasibleOrUnbounded]:
-        inference_stream = st.session_state.Interpreter.generate_inference_exp(st.session_state,
-                                                                               st.session_state.models_dict["model_representation"])
+    if st.session_state.models_dict['model_1']['model status'] in [
+        TerminationCondition.infeasible, TerminationCondition.infeasibleOrUnbounded]:
+
+        # pass iis information and model description 
+        inference_stream = st.session_state.Interpreter.generate_inference_exp(
+            st.session_state, st.session_state.models_dict["model_representation"])
+        
         with st.chat_message("assistant"):
             inference = st.write_stream(inference_stream)
+
         # update model representation with inference description
         st.session_state.models_dict['model_1']['model description'] = illustration + '\n' + inference
         update_model_representation(st.session_state.models_dict)
@@ -262,12 +271,11 @@ if prompt := st.chat_input("Enter your query here..."):
     with st.chat_message("user"):
         st.markdown(prompt)
 
-    updated_messages, team_conversation = OptiChat_workflow_exp(st.session_state,
-                                                                st.session_state.Coordinator,
-                                                                st.session_state.Engineer,
-                                                                st.session_state.Explainer,
-                                                                st.session_state.messages,
-                                                                st.session_state.models_dict)
+    # pass agents, model information and iis information
+    updated_messages, team_conversation = OptiChat_workflow_exp(
+        st.session_state, st.session_state.Coordinator,  st.session_state.Engineer, 
+        st.session_state.Explainer, st.session_state.messages, st.session_state.models_dict)
+    
     print('OptiChat_out:', updated_messages)
     st.session_state.messages = updated_messages
 

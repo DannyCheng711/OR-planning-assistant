@@ -238,6 +238,11 @@ def pyomo2json(model, termination_condition='Unknown'):
     return model_dict
 
 
+# c1(F): start(F) >= 8
+# c2(F): early(F) + start(F) = 6
+# model_dict["iis"]["c2"]
+#   params_in: due, duration
+#   vars_in:   early, start
 def iis2json(ilp_path, model_dict):
     constr_names = set()
     iis_dict = {}
@@ -272,7 +277,7 @@ def initial_loading(file, is_uploaded=True):
         # Execute the code in the context of the new module
         exec(code, uploaded_model.__dict__)
 
-        model = uploaded_model.model
+        model = uploaded_model.model # get model instance 
         model_name = os.path.splitext(file.name)[0]
 
     else:
@@ -286,8 +291,8 @@ def initial_loading(file, is_uploaded=True):
 
     ilp_path = ""
     solver = SolverFactory('gurobi')
-    results = solver.solve(model, tee=True)
-    status = results.solver.status
+    results = solver.solve(model, tee=True) # solve model
+    status = results.solver.status # get solve status
     termination_condition = results.solver.termination_condition
     print(f"Model {model_name} loaded, "
           f"Solver Status: {status}, Termination Condition: {termination_condition}")
@@ -295,15 +300,21 @@ def initial_loading(file, is_uploaded=True):
     if termination_condition in [TerminationCondition.infeasible, TerminationCondition.infeasibleOrUnbounded]:
         if not os.path.exists(f'logs/ilps'):
             os.makedirs(f'logs/ilps')
-        ilp_name = write_iis(model, 'logs/ilps/' + model_name + ".ilp", solver="gurobi")
+        ilp_name = write_iis(model, 'logs/ilps/' + model_name + ".ilp", solver="gurobi") # find conflict constraint and variables
         ilp_path = os.path.abspath('logs/ilps/' + model_name + ".ilp")
         print('model name:', model_name)
         print(f'ilp name: {ilp_name}, ilp path: {ilp_path}')
 
+    # read (set, params, vars, constrs, obj)
     model_dict = pyomo2json(model, termination_condition=termination_condition)
+    # read IIS constraint groups and their parameter and variable names
     model_dict = iis2json(ilp_path, model_dict)
     model_dict.update({'code': code})
     models_dict = {'model_representation': {}, 'model_1': model_dict, }
+
+    # model_1 holds the Pyomo model, solver status, component metadata, and IIS information.
+    # Later processing populates model_representation for the agents.
+    # Return the original Python source separately for callers that need it directly.
     return models_dict, code
 
 

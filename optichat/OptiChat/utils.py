@@ -62,7 +62,7 @@ def OptiChat_workflow_exp(args, coordinator, engineer, explainer, messages, mode
     # actually there will be no need to call llm to generate the decision again
     while rounds <= coordinator.max_rounds:
         coordinator_start = time.time()
-        decision = coordinator.generate_decision_exp(args, messages, team_conversation)
+        decision = coordinator.generate_decision_exp(args, messages, team_conversation) 
         coordinator_end = time.time()
         coordinator.coordination_time += (coordinator_end - coordinator_start)
 
@@ -75,8 +75,8 @@ def OptiChat_workflow_exp(args, coordinator, engineer, explainer, messages, mode
             if decision["agent_name"] == 'Engineer':
                 # unlike explainer, engineer team has already updated the team_conversation and messages in fn below
                 # syntax time, programming time, evaluation time are also updated in the fn below
-                messages, team_conversation = engineer.generate_report_exp(args,
-                                                                           messages, team_conversation, models_dict)
+                messages, team_conversation = engineer.generate_report_exp(
+                    args, messages, team_conversation, models_dict)
 
             elif decision["agent_name"] == "Explainer":
                 explainer_start = time.time()

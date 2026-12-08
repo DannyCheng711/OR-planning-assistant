@@ -105,9 +105,12 @@ def syntax_guidance(queried_function: str,
         return "external_tools", "none"
 
     model_dict = models_dict[queried_model]
-    function_syntax = "function to call: " + queried_function + "\n\n"  #
-    queried_model_syntax = "queried_model: " + queried_model + "\n\n"  #
+    # call functions
+    function_syntax = "function to call: " + queried_function + "\n\n"  
+    # use model information
+    queried_model_syntax = "queried_model: " + queried_model + "\n\n"  
 
+    # index mapping, 修改哪個索引
     def get_index_guidance(pattern):
         """
         provide index guidance in terms of an indexed pattern,
@@ -160,6 +163,7 @@ which MUST use "__all__" instead of enumerating all indexes.
 """
             return primitive_guidance, mode
 
+    # index selection, 如何處理多選
     def get_complex_guidance(flag):
         example = [{'component_name': 'dem', 'component_indexes': 'a'},
                    {'component_name': 'dem', 'component_indexes': 'c'}]
@@ -179,6 +183,7 @@ queried_components: {example}"""
         else:
             return ""
 
+    # operation extraction, 如何修改參數值
     def get_supplementary_guidance(fn):
         if fn == 'evaluate_modification':
             supplementary_guidance = f"""
@@ -212,7 +217,7 @@ Make sure the delta value is consistent with the positivity/negativity of the pa
             need_complex_syntax = True
             component_index_set = model_dict["components"][component_type][component_name]["index_set"]
             component_pattern = random.choice(list(component_index_set))
-            situation, mode_i = get_index_guidance(component_pattern)
+            situation, mode_i = get_index_guidance(component_pattern) # find right index 
         else:
             # component is not indexed
             situation = "always return null"

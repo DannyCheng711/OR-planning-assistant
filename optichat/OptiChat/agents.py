@@ -76,19 +76,26 @@ class Agent:
                 return content
 
     @staticmethod
-    def generate_pseudo_messages(messages: List[Dict], team_conversation: List[Dict],
-                                 new_prompt: str) -> List[Dict]:
+    def generate_pseudo_messages(
+        messages: List[Dict], team_conversation: List[Dict], new_prompt: str) -> List[Dict]:
+
         pseudo_messages = copy.deepcopy(messages)
         if team_conversation:
             for message in team_conversation:
+                # Syntax reminder: generate_syntax_exp() 產生的 syntax_output
+                # Code reminder: model_representation["code"]
+
+                # before task (syntax guidance, model source)
                 if message["agent_name"] in ['Syntax reminder', 'Code reminder']:
                     pseudo_messages.append({"role": "system",
                                             "content": f'{message["agent_name"]}: \n\n' +
                                                        message["agent_response"]})
+                # after task (response result)
                 else:
                     pseudo_messages.append({"role": "assistant",
                                             "content": f'I am {message["agent_name"]} in Assistant Team. \n\n' +
                                                        message["agent_response"]})
+                    
         pseudo_messages.append({"role": "user", "content": new_prompt})
         return pseudo_messages
 
@@ -141,6 +148,7 @@ class Agent:
                 response_format=response_format,
                 stream=stream,
                 )
+            # gemini
             else:
                 completion = self.client.chat.completions.create(
                 model=self.llm,
@@ -307,7 +315,8 @@ class Interpreter(Agent):
                 need2describe[component_type] = []
                 for key, value in models_dict[model_name]["components"][component_type].items():
                     if value.get('description') in ['None', None]:
-                        need2describe[component_type].append(key)
+                        need2describe[component_type].append(key) # find component need description
+
                 # if there are components that haven't been described, add them to the prompt
                 if len(need2describe[component_type]) > 0:
                     cat_need2describe_prompt = self._cat(cat_need2describe_prompt,
@@ -318,9 +327,8 @@ class Interpreter(Agent):
             if len(cat_need2describe_prompt) > 0:
                 model_interpretation_json = json.dumps(self.interpretation_json_template, indent=4)
                 # create complete prompt with components that haven't been described only
-                prompt = self.interpretation_prompt_template.format(code=code,
-                                                                    cat_need2describe_prompt=cat_need2describe_prompt,
-                                                                    model_interpretation_json=model_interpretation_json)
+                prompt = self.interpretation_prompt_template.format(
+                    code=code, cat_need2describe_prompt=cat_need2describe_prompt, model_interpretation_json=model_interpretation_json)
             else:
                 # if all the components in all the component types have been described, then no need to call interpreter
                 task_complete = True
@@ -328,9 +336,10 @@ class Interpreter(Agent):
 
             cnt -= 1
             try:
-                interpretation_json = self.llm_call_exp(prompt=prompt, seed=cnt,
-                                                        temperature=args.temperature,
-                                                        json_mode=args.json_mode, stream=False)
+                # call llm 
+                # return json
+                interpretation_json = self.llm_call_exp(
+                    prompt=prompt, seed=cnt, temperature=args.temperature, json_mode=args.json_mode, stream=False)
                 print("=" * 10)
                 print(f'generate_interpretation... cnt left = {cnt}/3')
                 print(interpretation_json)
@@ -381,6 +390,8 @@ class Interpreter(Agent):
             return models_dict, cnt, task_complete
         return models_dict, cnt, task_complete
 
+
+    # model description & iis 
     def generate_illustration_exp(self, args, model_representation: Dict):
         prompt = self.illustration_prompt_template.format(
             json_representation=model_representation)
@@ -507,9 +518,11 @@ class Coordinator(Agent):
 
                     return status, OptiChat_out
 
+
     def generate_decision_exp(self, args, messages, team_conversation):
         self._init_cnt()
         coordinate_prompt = self.prompt_template.format(agents=self.agents_list)
+
         while self.coordinator_cnt > 0:
             # messages will only be updated outside the loop (in the OptiChat workflow fn)
             # team_conversation will be updated inside the loop (in the Engineer and Explainer fns)
@@ -523,9 +536,9 @@ class Coordinator(Agent):
                     # if last_agent == "Engineer":
                     #     decision = {'agent_name': 'Explainer', 'task': 'explain the technical feedback'}
                 else:
-                    response = self.llm_call_exp(messages=pseudo_messages, seed=self.coordinator_cnt,
-                                                 temperature=args.temperature,
-                                                 json_mode=args.json_mode, stream=False)
+                    response = self.llm_call_exp(
+                        messages=pseudo_messages, seed=self.coordinator_cnt, temperature=args.temperature, json_mode=args.json_mode, stream=False)
+                    
                     decision = response.strip()
                     if "```json" in decision:
                         decision = decision.split("```json")[1].split("```")[0]
@@ -533,6 +546,8 @@ class Coordinator(Agent):
 
                     print('Decision:', decision)
 
+                    # {"agent_name": "Engineer", "task": "Look up and compare the travel times for A → B and B → A."}
+                    # {"agent_name": "Explainer", "task": "DONE"}
                     decision = json.loads(decision)
                     assert "agent_name" in decision
                     assert decision["agent_name"] in [agent.name for agent in self.agents]
@@ -570,7 +585,7 @@ class Explainer(Agent):
             **kwargs,
         )
         self.explanation_time = 0
-        self._init_prompt_template()
+        self._init_prompt_template() # read explainer's prompt
 
     def _init_prompt_template(self):
         self.prompt_template = get_prompts("explainer_prompt")
@@ -684,6 +699,7 @@ class Engineer(Agent):
 
         if is_syntax_guidance:
             tools = self.syntax_guidance_tool
+            # use syntax guidance tool 
             tool_choice = {"type": "function", "function": {"name": "syntax_guidance"}}
         else:
             if syntax_mode == 'multiple':
@@ -732,6 +748,7 @@ class Engineer(Agent):
 
     def generate_syntax_exp(self, args, messages, team_conversation, models_dict):
         while not self.syntax_success and self.syntax_cnt > 0:
+            # get component name and description 
             component_descriptions = extract_component_descriptions(models_dict)
 
             if models_dict['model_representation']['model type'] != 'LP':
@@ -745,9 +762,10 @@ class Engineer(Agent):
             self.syntax_cnt -= 1
             try:
                 syntax_start = time.time()
-                fn_name, fn_args = self.tool_call_exp(messages=pseudo_messages,
-                                                      seed=self.syntax_cnt, temperature=args.temperature,
-                                                      is_syntax_guidance=True)
+                # fn_name = "syntax_guidance"
+                # fn_args = '{"queried_function": "components_retrival", "queried_components": ["dij"], "queried_model": "model_1"}'
+                fn_name, fn_args = self.tool_call_exp(
+                    messages=pseudo_messages, seed=self.syntax_cnt, temperature=args.temperature, is_syntax_guidance=True)
                 syntax_end = time.time()
                 self.syntax_time += (syntax_end - syntax_start)
 
@@ -778,10 +796,12 @@ class Engineer(Agent):
             self.operator_cnt -= 1
             try:
                 syntax_start = time.time()
-                fn_name, fn_args = self.tool_call_exp(messages=pseudo_messages,
-                                                      seed=self.operator_cnt, temperature=args.temperature,
-                                                      is_syntax_guidance=False,
-                                                      syntax_mode=syntax_mode)
+
+                # 要查兩筆 來自使用者的問題， 每筆怎麼填 來自 reminder 和工具規格。LLM 把兩者合起來
+                fn_name, fn_args = self.tool_call_exp(
+                    messages=pseudo_messages, seed=self.operator_cnt, temperature=args.temperature,
+                    is_syntax_guidance=False, syntax_mode=syntax_mode)
+                
                 syntax_end = time.time()
                 self.syntax_time += (syntax_end - syntax_start)
 
@@ -819,6 +839,7 @@ class Engineer(Agent):
     def programmer_loop_exp(self, args, pseudo_messages):
         while self.programmer_cnt > 0:
             program_start = time.time()
+
             code_output = self.llm_call_exp(messages=pseudo_messages,
                                             seed=self.programmer_cnt, temperature=args.temperature, stream=False)
             program_end = time.time()
@@ -906,7 +927,7 @@ class Engineer(Agent):
             # until the programmer generates the code in correct format
             programmer_prompt = self.programmer_prompt_template
             pseudo_messages = self.generate_pseudo_messages(messages, self.fake_team_conversation, programmer_prompt)
-            code_output, revision_code, print_code = self.programmer_loop_exp(args, pseudo_messages)
+            code_output, revision_code, print_code = self.programmer_loop_exp(args, pseudo_messages) # programmer coding
             if not self.programmer_success:
                 return "LLM failed", 'None', 'None'
 
@@ -928,9 +949,11 @@ class Engineer(Agent):
                     # return the last evaluation output though it is rejected by evaluator
                     return code_output, execution_rst, evaluation_output
 
+
     def generate_report_exp(self, args, messages, team_conversation, models_dict):
         self._init_cnt()
 
+        # always choose code generation
         if args.external_experiment:
             syntax_output, syntax_mode = 'external_tools', 'none'
             self.syntax_success = True
@@ -947,9 +970,11 @@ class Engineer(Agent):
                 team_conversation.append({"agent_name": 'Code reminder',
                                           "agent_response": models_dict['model_representation']['code']})
                 team_conversation.append({"agent_name": 'Syntax reminder', "agent_response": syntax_output})
-                function_output = self.generate_feedback_exp(args, messages, team_conversation, models_dict,
-                                                             syntax_mode)
 
+                function_output = self.generate_feedback_exp(
+                    args, messages, team_conversation, models_dict, syntax_mode)
+
+                # delete reminder
                 team_conversation = [item for item in team_conversation if
                                      item["agent_name"] not in ['Code reminder', 'Syntax reminder']]
 
