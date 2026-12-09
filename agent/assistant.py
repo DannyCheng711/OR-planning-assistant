@@ -1,24 +1,38 @@
 import json
+import re
 from typing import Literal
 
+from google.genai.types import HttpRetryOptions
 from pydantic import BaseModel, Field, StrictInt
 from pydantic_ai import Agent, ModelRetry
 from pydantic_ai.models.google import GoogleModel
 from pydantic_ai.providers.google import GoogleProvider
 from pydantic_ai.usage import UsageLimits
 
-from agent.tsp import solve_tsp
+from agent.tsp import apply_and_solve, arc_sensitivity, suggest_repair
 
 
 
-PROMPT = """你是協助調整單車巡迴路線的助理。
-從指定的出發點開始，每站造訪一次後回到起點，以總行車時間最短為目標。
-每輪會收到站點名稱、出發點、有向路段、時間和必走路段。工具參數使用站點 ID。
-使用者要求排路線或提出明確改動時，呼叫 solve_tsp。只送這次要求的改動，
-未提及的設定沿用。what-if、假設或比較用 preview=true，不改目前設定。
-如果封路方向不清楚，先問是單向還是雙向。資訊不足時先問，不猜測。
-路線、時間、比較和可行性以工具結果為準；有解且狀態為 optimal 才稱最優。
-如果沒有證據證明不可行原因，不要編造。其他需求例如時窗或多台車超出目前範圍。"""
+PROMPT = """你是單車巡迴路線最佳化助理。
+
+目標是從指定起點出發，每站造訪一次後回到起點，並最小化總行車時間。
+
+你可以透過工具查詢、求解、分析及調整路網。
+工具參數使用站點 ID。每個操作只影響指定方向。
+回答一律使用路網顯示的站名，例如 A → B → C，包含路線、封路、診斷與補路建議。
+詢問單一路段的行車時間變更門檻，或為何最佳巡迴未使用該路段時，使用 analyze_arc_sensitivity。
+用工具回傳的結論、門檻或額外成本回答；若工具未取得確定結果，說明目前無法確認。
+
+操作原則：
+- 僅執行使用者明確要求的修改。
+- 假設性分析不得修改目前路網。
+- 資訊不足或語意不明確時，先詢問使用者。
+- 所有數值、路線、診斷及建議均以工具結果為準。
+- 不自行假設道路存在或修改路網以恢復可行性。
+- 不支援的需求應明確說明，不自行擴充問題定義。
+
+以自然語言解釋工具結果，協助使用者理解最佳化決策。
+"""
 
 class Station(BaseModel):
     id: StrictInt
@@ -37,100 +51,111 @@ class Network(BaseModel):
     roads: list[Road]
 
 
-def new_scenario(payload, source):
-    network = Network.model_validate_json(payload)
-    stations = {station.id: station.name for station in network.stations}
-    if len(stations) != len(network.stations):
-        raise ValueError("站點 ID 不可重複。")
-    if network.depot not in stations:
-        raise ValueError("出發點不在站點清單中。")
-
-    times = {}
-    for road in network.roads:
-        arc = (road.origin, road.destination)
-        if road.origin not in stations or road.destination not in stations:
-            raise ValueError(f"路段 {arc} 含有未知的站點。")
-        if road.origin == road.destination or arc in times:
-            raise ValueError(f"路段 {arc} 不可重複或指向同一站點。")
-        times[arc] = road.time
-
-    return {
-        "source": source, "stations": stations, "depot": network.depot,
-        "times": times, "closed": set(), "required": set(),
-        "last_result": None, "agent_history": [],
-    }
-
-
 class RoadChange(BaseModel):
-    action: Literal["close", "reopen", "require", "unrequire", "set_time"]
+    action: Literal["close", "reopen", "set_time", "add_arc"]
     origin: int
     destination: int
     time: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
-def apply_and_solve(state: dict, changes: list[RoadChange], preview: bool):
-    times = state["times"].copy()
-    closed = state["closed"].copy()
-    required = state["required"].copy()
-    for change in changes:
-        arc = (change.origin, change.destination)
-        if arc not in times:
-            raise ModelRetry(f"未知路段 {arc}。請只使用目前情境中的路段。")
-        if change.action == "close":
-            closed.add(arc)
-        elif change.action == "reopen":
-            closed.discard(arc)
-        elif change.action == "require":
-            required.add(arc)
-        elif change.action == "unrequire":
-            required.discard(arc)
-        elif change.action == "set_time":
-            if change.time is None:
-                raise ModelRetry("set_time 必須提供正數行車時間。")
-            times[arc] = change.time
-
-    open_roads = {arc: t for arc, t in times.items() if arc not in closed}
-    result = solve_tsp(list(state["stations"]), open_roads, state["depot"], required)
-    if not preview:
-        state["times"] = times
-        state["closed"] = closed
-        state["required"] = required
-    result["preview"] = preview
-    result["changes"] = [change.model_dump(exclude_none=True) for change in changes]
-    result["closed"] = [list(arc) for arc in sorted(closed)]
-    state["last_result"] = result
-    return result
+def _name_stations(result: dict, stations: dict[int, str]) -> dict:
+    """Use display names in tool feedback while keeping stored results numeric."""
+    named = result.copy()
+    if "route" in result:
+        named["route"] = [stations[city] for city in result["route"]]
+    for key in ("closed", "added_arcs"):
+        if key in result:
+            named[key] = [[stations[i], stations[j]] for i, j in result[key]]
+    if "changes" in result:
+        named["changes"] = [
+            {**change, "origin": stations[change["origin"]], "destination": stations[change["destination"]]}
+            for change in result["changes"]
+        ]
+    if "recommendations" in result:
+        named["recommendations"] = [
+            {**recommendation, "city": stations[recommendation["city"]]}
+            for recommendation in result["recommendations"]
+        ]
+    for key in ("conflicting_constraints", "conflicting_bounds"):
+        if key in result:
+            named[key] = [
+                re.sub(
+                    r"\[(-?\d+(?:,-?\d+)*)\]",
+                    lambda match: "[" + ",".join(stations[int(i)] for i in match[1].split(",")) + "]",
+                    label,
+                )
+                for label in result[key]
+            ]
+    return named
 
 
 def current_scenario(state: dict):
+    stations = state["stations"]
+    last_result = state["last_result"]
     return {
-        "stations": state["stations"],
-        "depot": state["depot"],
+        "stations": stations,
+        "depot": stations[state["depot"]],
         "roads": [
-            {"origin": i, "destination": j, "time": t,
-             "closed": (i, j) in state["closed"],
-             "required": (i, j) in state["required"]}
+            {"origin": stations[i], "destination": stations[j], "time": t,
+             "closed": (i, j) in state["closed"]}
             for (i, j), t in state["times"].items()
         ],
-        "last_result": state["last_result"],
+        "last_result": _name_stations(last_result, stations) if last_result is not None else None,
     }
 
 
 def chat(key: str, model: str, prompt: str, state: dict, *, language="Traditional Chinese"):
+    # agent read current state
+    stations = state["stations"]
     assistant = Agent(
-        GoogleModel(model, provider=GoogleProvider(api_key=key)),
+        GoogleModel(
+            model,
+            provider=GoogleProvider( api_key=key, retry_options=HttpRetryOptions(attempts=3) ),
+        ),
         instructions=PROMPT + f"\nAlways answer in {language}.\nCurrent scenario: "
         + json.dumps(current_scenario(state)),
         model_settings={"timeout": 30},
     )
 
+    # apply change and solve with or tool
     @assistant.tool_plain
     def solve_tsp(changes: list[RoadChange], preview: bool) -> dict:
         """Apply directed road changes and solve. Pass an empty list to solve as-is.
 
+        Use station IDs. add_arc and set_time require a positive travel time.
+        close and reopen operate on existing roads without changing their costs.
         Set preview to true for a hypothetical change that should not be saved.
         """
-        return apply_and_solve(state, changes, preview)
+        try:
+            result = apply_and_solve(state, changes, preview)
+        except ValueError as error:
+            raise ModelRetry(str(error)) from error
+        return _name_stations(result, stations)
+
+    # only missing arcs
+    @assistant.tool_plain
+    def repair_tsp() -> dict:
+        """Diagnose infeasibility and suggest directions for missing inbound or outbound arcs."""
+        return _name_stations(suggest_repair(state), stations)
+
+    # arc sensitivity
+    @assistant.tool_plain
+    def analyze_arc_sensitivity(origin: int, destination: int) -> dict:
+        """Report arc usage, cost thresholds, and the cost of requiring an open road.
+
+        At break_even_travel_time, optimal tours using and avoiding the road tie.
+        """
+        arc = (origin, destination)
+        if arc not in state["times"] or arc in state["closed"]:
+            raise ModelRetry(f"路段 {arc} 目前不可用，請指定已開放的有向路段。")
+        open_roads = {edge: t for edge, t in state["times"].items() if edge not in state["closed"]}
+        result = arc_sensitivity(stations, open_roads, state["depot"], arc)
+        return {
+            **result,
+            "arc": [stations[origin], stations[destination]],
+            "using_arc": _name_stations(result["using_arc"], stations),
+            "avoiding_arc": _name_stations(result["avoiding_arc"], stations),
+        }
 
     result = assistant.run_sync(
         prompt,

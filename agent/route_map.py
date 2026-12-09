@@ -3,12 +3,6 @@ from math import atan2, cos, degrees, hypot, sin, tau
 import streamlit as st
 
 
-# Schematic positions for the three hubs and the five stops on the outer ring.
-STOPS = {
-    1: (0.40, 0.76), 2: (0.70, 0.43), 3: (0.31, 0.32),
-    4: (0.12, 0.93), 5: (0.83, 0.95), 6: (1.0, 0.39),
-    7: (0.68, 0.02), 8: (0.04, 0.12),
-}
 AXES = {
     axis: {
         "field": axis, "type": "quantitative", "axis": None,
@@ -20,27 +14,31 @@ AXES = {
 
 def render_route_map(state):
     stations = state["stations"]
-    positions = STOPS if state["source"] == "demo" else {
+    positions = {
         station: (0.5 + 0.5 * sin(tau * index / len(stations)),
                   0.5 + 0.5 * cos(tau * index / len(stations)))
         for index, station in enumerate(stations)
     }
     result = state["last_result"] or {}
-    route = result.get("route", [])
-    selected = set(zip(route, route[1:]))
     closed = {tuple(arc) for arc in result.get("closed", state["closed"])}
+    costs = state["times"].copy()
+    if result.get("preview"):
+        for change in result.get("changes", []):
+            if change["action"] in ("add_arc", "set_time"):
+                arc = (change["origin"], change["destination"])
+                costs[arc] = change["time"]
     roads = []
-    for i, j in state["times"]:
+    for i, j in costs:
         x, y = positions[i]
         end_x, end_y = positions[j]
         dx, dy = end_x - x, end_y - y
         length = hypot(dx, dy)
         # Offset opposing directions so each has its own line and arrow.
-        offset = 0.023 if (j, i) in state["times"] else 0
+        offset = 0.023 if (j, i) in costs else 0
         offset_x, offset_y = -offset * dy / length, offset * dx / length
-        status = "封閉" if (i, j) in closed else "巡迴路線" if (i, j) in selected else "開放"
+        status = "封閉" if (i, j) in closed else "開放"
         roads.append({
-            "road": f"{i} → {j}", "status": status,
+            "road": f"{stations[i]} → {stations[j]}", "status": status,
             "x": x + offset_x + 0.10 * dx,
             "y": y + offset_y + 0.10 * dy,
             "x2": end_x + offset_x - 0.10 * dx,
@@ -53,8 +51,8 @@ def render_route_map(state):
     road_color = {
         "field": "status", "type": "nominal", "title": None,
         "scale": {
-            "domain": ["開放", "封閉", "巡迴路線"],
-            "range": ["#8495ac", "#dc4848", "#087f5b"],
+            "domain": ["開放", "封閉"],
+            "range": ["#8495ac", "#dc4848"],
         },
         "legend": {"orient": "bottom"},
     }
@@ -63,17 +61,10 @@ def render_route_map(state):
         {"field": "status", "title": "狀態"},
     ]
     nodes = {"values": [
-        {"x": x, "y": y, "label": str(i), "name": stations[i]}
+        {"x": x, "y": y, "label": stations[i], "name": stations[i]}
         for i, (x, y) in positions.items()
     ]}
-    st.subheader("目前路網")
-    if result.get("preview"):
-        st.caption("試算情境，正式設定維持原樣。")
-    if route:
-        st.caption(f"{' → '.join(map(str, route))} · 總行車時間 {result['travel_time']:g}")
-    elif result.get("status") == "infeasible":
-        st.caption("此情境無可行巡迴。")
-
+    st.subheader("試算路網" if result.get("preview") else "目前路網")
     st.vega_lite_chart({
         "height": 410,
         "layer": [
@@ -109,3 +100,12 @@ def render_route_map(state):
         ],
         "config": {"view": {"stroke": None}},
     }, use_container_width=True)
+    selected_arc = st.selectbox(
+        "路段行車時間",
+        sorted(costs, key=lambda arc: (stations[arc[0]], stations[arc[1]])),
+        index=None,
+        format_func=lambda arc: f"{stations[arc[0]]} → {stations[arc[1]]}",
+        placeholder="選擇路段",
+    )
+    if selected_arc is not None:
+        st.write(f"{costs[selected_arc]:g} 分鐘")

@@ -2,4 +2,10 @@
 name = "foxconn-or-interview"
 version = "0.1.0"
 requires-python = ">=3.13"
-dependencies = ["ortools==9.15.6755"]
+dependencies = [
+    "gurobipy==14.0.0",
+    "ortools==9.15.6755",
+    "pydantic-ai-slim[google]==2.23.0",
+    "pyomo==6.9.1",
+    "python-dotenv==1.0.1",
+]

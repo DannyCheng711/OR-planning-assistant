@@ -50,11 +50,12 @@ class Args:
         return ', '.join(f'{k}={v}' for k, v in self.__dict__.items())
 
 
-def tsp_model_file(labels, edges, required):
+def tsp_model_file(labels, edges, depot):
     source = f"""from pyomo.environ import *
+from pyomo.core.expr import LinearExpression
 
 model = ConcreteModel(name="TSP")
-depot = "A"
+depot = {labels[depot]!r}
 model.N = Set(initialize={list(labels.values())!r}, doc="Stops, including depot A")
 times = { {(labels[i], labels[j]): duration for (i, j), duration in edges.items()}!r}
 model.A = Set(dimen=2, initialize=list(times), doc="Legal directed arcs")
@@ -66,22 +67,19 @@ model.u = Var(model.C, bounds=(1, len(model.N) - 1), doc="MTZ visit order")
 model.outbound = Constraint(model.N, doc="Leave each stop once")
 model.inbound = Constraint(model.N, doc="Enter each stop once")
 for i in model.N:
-    model.outbound[i] = sum(model.x[a, b] for a, b in model.A if a == i) == 1
-    model.inbound[i] = sum(model.x[a, b] for a, b in model.A if b == i) == 1
+    model.outbound[i] = quicksum((model.x[a, b] for a, b in model.A if a == i), start=LinearExpression()) == 1
+    model.inbound[i] = quicksum((model.x[a, b] for a, b in model.A if b == i), start=LinearExpression()) == 1
 
 model.subtour = Constraint(model.A, doc="MTZ subtour elimination")
 for i, j in model.A:
     if i != depot and j != depot:
         model.subtour[i, j] = model.u[i] + 1 <= model.u[j] + (len(model.N) - 1) * (1 - model.x[i, j])
 
-model.required = Constraint(model.A, doc="Explicitly required directed arcs")
-for i, j in {[(labels[i], labels[j]) for i, j in sorted(required)]!r}:
-    model.required[i, j] = model.x[i, j] == 1
 model.obj = Objective(expr=sum(model.dij[i, j] * model.x[i, j] for i, j in model.A),
                       sense=minimize, doc="Total travel time")
 """
     file = BytesIO(source.encode())
-    file.name = "tsp_benchmark_infeasible.py" if required else "tsp_benchmark.py"
+    file.name = "tsp_benchmark.py"
     return file
 
 
@@ -89,13 +87,14 @@ def run_shared_tsp_benchmark():
     parser = argparse.ArgumentParser(description="Run the shared TSP benchmark with OptiChat.")
     parser.add_argument("--tsp-benchmark", action="store_true")
     parser.add_argument("--check", action="store_true", help="Verify solver inputs without calling Gemini.")
-    parser.add_argument("--question", metavar="Q1", help="Run only the specified question.")
+    parser.add_argument("--question", metavar="Q4", help="Run only the specified question.")
     options = parser.parse_args()
 
     optichat_dir = Path(__file__).resolve().parent
     root = optichat_dir.parents[1]
     sys.path.insert(0, str(root))
-    from agent.run_exp import TSP_DATASET, benchmark_context, ground_truth, load_test_set
+    from agent.road_network import load_network
+    from agent.run_exp import BENCHMARK_GRAPH, TSP_DATASET, ground_truth, load_test_set
     from dotenv import load_dotenv
     from openai import APIError
     import gurobipy
@@ -109,9 +108,9 @@ def run_shared_tsp_benchmark():
     if options.question:
         cases = [case for case in cases if case["id"] == options.question.upper()]
         if not cases:
-            parser.error("Unknown question ID; choose Q1–Q10.")
-    labels, edges, cycle = benchmark_context()
-    references = ground_truth(labels, edges, cycle)
+            parser.error("Unknown question ID in the shared benchmark.")
+    labels, edges, depot, closures = load_network(BENCHMARK_GRAPH)
+    references = ground_truth(labels, edges, depot, closures)
 
     if not options.check:
         load_dotenv(root / ".env")
@@ -132,17 +131,18 @@ def run_shared_tsp_benchmark():
         if index and not options.check:
             time.sleep(3)
         case_id = case["id"]
-        required = cycle if case_id in ("Q1", "Q2") else set()
         print(f"\n{case_id} — {case['title']}\nQuestion: {case['Q']}", flush=True)
-        models, code = initial_loading(tsp_model_file(labels, edges, required))
+        closed = closures[case_id]
+        open_edges = {arc: duration for arc, duration in edges.items() if arc not in closed}
+        models, code = initial_loading(tsp_model_file(labels, open_edges, depot))
         status = models["model_1"]["model status"]
         if options.check:
             from pyomo.environ import value
 
-            expected = TerminationCondition.infeasible if required else TerminationCondition.optimal
+            expected = TerminationCondition.infeasible if closed else TerminationCondition.optimal
             if status != expected:
                 raise RuntimeError(f"{case_id}: expected {expected}, got {status}")
-            objective = None if required else value(models["model_1"]["model class"].obj)
+            objective = None if closed else value(models["model_1"]["model class"].obj)
             if objective is not None and abs(objective - references["Q3"]["total_cost"]) > 1e-7:
                 raise RuntimeError(f"{case_id}: baseline objective mismatch: {objective}")
             print(f"Preflight: status={status}, baseline objective={objective}")
@@ -158,7 +158,7 @@ def run_shared_tsp_benchmark():
                 models["model_1"]["model description"] = description
                 update_model_representation(models)
                 messages = [
-                    {"role": "user", "content": "I have uploaded a Pyomo model. Please respond in English."},
+                    {"role": "user", "content": "我已上傳 Pyomo 模型，請用繁體中文回答。"},
                     {"role": "assistant", "content": description or ""},
                     {"role": "user", "content": case["Q"]},
                 ]

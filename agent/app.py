@@ -1,92 +1,69 @@
-import json
 import os
 from pathlib import Path
 
 import streamlit as st
 from dotenv import load_dotenv
-from pydantic_ai.exceptions import AgentRunError
+from pydantic_ai.exceptions import AgentRunError, ModelHTTPError
 
-from agent.assistant import chat, new_scenario
+from agent.assistant import chat
+from agent.road_network import load_network, scenario_state
 from agent.route_map import render_route_map
-from agent.tsp import DEMO_CITIES, DEMO_EDGES
+from agent.run_exp import configure_benchmark_license
 
 
-st.set_page_config(page_title="TSP 路線助理")
+st.set_page_config(page_title="TSP 路線助理", layout="wide")
 st.title("TSP 路線助理")
-st.caption("載入路網後，可以用中文要求排路線、封路或試算。")
-
-demo_json = json.dumps({
-    "stations": [{"id": i, "name": f"站點 {i}"} for i in DEMO_CITIES],
-    "depot": 1,
-    "roads": [
-        {"origin": i, "destination": j, "time": t}
-        for (i, j), t in DEMO_EDGES.items()
-    ],
-}, ensure_ascii=False, indent=2)
-
-
-def load_network(payload, source):
-    st.session_state.scenario = new_scenario(payload, source)
-    st.session_state.messages = []
-
-
-with st.sidebar:
-    mode = st.radio("路網來源", ["使用示範", "上傳路網"])
-    if mode == "使用示範":
-        reset = st.button("重設示範")
-        if reset or st.session_state.get("scenario", {}).get("source") != "demo":
-            load_network(demo_json, "demo")
-    else:
-        st.download_button("下載 JSON 範例", demo_json, "tsp-network.json", "application/json")
-        file = st.file_uploader("上傳路網資料", type=["json"])
-        if st.button("載入路網", disabled=file is None):
-            try:
-                load_network(file.getvalue(), "upload")
-            except ValueError as error:
-                st.error(f"無法載入路網：{error}")
-
-if mode == "上傳路網" and st.session_state.get("scenario", {}).get("source") != "upload":
-    st.info("請在側欄上傳 JSON 路網資料，再按「載入路網」。")
-    st.stop()
-
-state = st.session_state.scenario
-st.caption(f"目前有 {len(state['stations'])} 個站點，從 {state['stations'][state['depot']]} 出發。")
-map_area = st.container()
+st.html("""
+<style>
+/* Hide prior render elements while Streamlit redraws the conversation. */
+.st-key-chat-panel [data-stale="true"] {
+    display: none;
+}
+</style>
+""")
 
 root = Path(__file__).resolve().parents[1]
 load_dotenv(root / ".env")
 load_dotenv(root / "optichat" / "OptiChat" / ".env")
 key = os.getenv("GEMINI_API_KEY")
-model = os.getenv("GEMINI_MODEL") or "gemini-3.1-flash-lite"
+model = os.getenv("GEMINI_MODEL")
 
-for message in st.session_state.messages:
-    st.chat_message(message["role"]).write(message["content"])
+if "demo_session" not in st.session_state:
+    labels, edges, depot, _ = load_network(Path(__file__).parent / "benchmarks" / "demo_graph.txt")
+    st.session_state.demo_session = {
+        "state": scenario_state(labels, edges, depot),
+        "messages": [],
+    }
+session = st.session_state.demo_session
+state = session["state"]
+messages = session["messages"]
 
-if not key:
-    st.info("請在專案或 OptiChat 的 .env 中設定 GEMINI_API_KEY。")
-prompt = st.chat_input("輸入你的路線需求", disabled=not key)
-if prompt:
-    st.session_state.messages.append({"role": "user", "content": prompt})
-    st.chat_message("user").write(prompt)
-    with st.chat_message("assistant"):
-        with st.spinner("處理路線需求…"):
-            try:
-                reply = chat(key, model, prompt, state)
-            except AgentRunError as error:
-                reply = f"Gemini 請求失敗（{getattr(error, 'status_code', None) or type(error).__name__}）。若已完成求解，結果會顯示於側欄。"
-        st.write(reply)
-    st.session_state.messages.append({"role": "assistant", "content": reply})
+map_column, chat_column = st.columns([1, 2])
+with chat_column, st.container(key="chat-panel"):
+    st.subheader("對話")
+    if not key:
+        st.info("請在 .env 設定 GEMINI_API_KEY 後開始對話。")
+    history = st.container(height=440)
+    prompt = st.chat_input("輸入路線需求或追問", disabled=not key)
 
-with map_area:
+with history:
+    for message in messages:
+        st.chat_message(message["role"]).write(message["content"])
+
+    if prompt:
+        st.chat_message("user").write(prompt)
+        messages.append({"role": "user", "content": prompt})
+        with st.chat_message("assistant"):
+            reply_slot = st.empty()
+            with reply_slot.container(), st.spinner("處理路線需求…"):
+                configure_benchmark_license()
+                try:
+                    reply = chat(key, model, prompt, state)
+                except (AgentRunError, ModelHTTPError) as error:
+                    reason = getattr(error, "status_code", None) or type(error).__name__
+                    reply = f"這次的 Gemini 請求未完成（{reason}）。"
+            reply_slot.write(reply)
+        messages.append({"role": "assistant", "content": reply})
+
+with map_column:
     render_route_map(state)
-
-with st.sidebar:
-    st.subheader("目前路段")
-    st.table([
-        {"路段": f"{i} → {j}", "時間": t, "封閉": (i, j) in state["closed"],
-         "必走": (i, j) in state["required"]}
-        for (i, j), t in state["times"].items()
-    ])
-    if state["last_result"]:
-        st.subheader("最近一次求解")
-        st.json(state["last_result"])
